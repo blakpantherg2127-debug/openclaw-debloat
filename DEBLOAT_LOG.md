@@ -394,3 +394,27 @@ of core files with no test proof possible here in reasonable time.
   `debloat/overnight` and `debloat/wip` with no bypass, which also blocks GitHub's
   "Sync fork → Discard commits". README and report say so; the re-apply steps stay documented in
   case the decision changes.
+
+### 3.4 Close-out (2026-12-18)
+
+- Checked the plan's "Done when" list against the branch: every item is met and recorded in
+  3.1 to 3.3 (build, typecheck and the classified full suite; isolated lean Gateway with Telegram
+  and Anthropic loaded and the exec, file, browser, cron and memory tools registered; script,
+  profile, plan, log and report committed; every Strip candidate removed or logged as kept).
+- `debloat/HANDOFF.md` still said "Left: push `debloat/wip`, then fast-forward
+  `debloat/overnight`". Both were done in 3.2; the file now says it is closed.
+- `.claude/settings.json` turns off agent attribution in commits and PRs (`attribution.commit`
+  and `attribution.pr` set to empty), as the handoff rules and AGENTS.md require. The same change
+  sat unmerged on the branch `claude/gracious-darwin-oplxqs`; it is redone here, so that branch
+  can be deleted.
+- Commit authorship: earlier commits use an email that is not linked to the
+  `blakpantherg2127-debug` GitHub account, so GitHub shows them with no profile. New commits use
+  the account's noreply address (`304298898+blakpantherg2127-debug@users.noreply.github.com`).
+  History is not rewritten (the ruleset blocks force pushes); adding and verifying the old
+  address in the account's GitHub email settings links the old commits.
+- GitHub Actions has never run on this fork (0 workflow runs), so there is no remote CI; the
+  gates are the local ones listed in 3.2. This entry changes only docs and editor settings.
+- Still open, needing a full `pnpm install` (Node 24) to verify: restoring the kept-behavior
+  coverage lost in 3.2 by switching those tests to Telegram, and dropping the stale test paths in
+  `scripts/check-changed.mts` and `scripts/test-projects.test-support.mts`. Optional further
+  removals stay as listed in the report.
