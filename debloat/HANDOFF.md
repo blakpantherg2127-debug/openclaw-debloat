@@ -1,9 +1,10 @@
 # Debloat handoff: finish Phase 3 on a local machine
 
-**Status (2026-10-19):** steps 1-5 below are done and committed on `debloat/wip`; see
-[DEBLOAT_LOG.md](../DEBLOAT_LOG.md) 3.2. Every failing file is classified: debloat-caused ones are
-fixed through `apply.mjs`, the rest are logged as pre-existing. Left: push `debloat/wip`, then
-fast-forward `debloat/overnight` to it.
+**Status (2026-12-18): closed.** Every step below is done. `debloat/wip` was pushed and
+`debloat/overnight` was fast-forwarded to it (commit `1e758f3`), then the fork README and the
+no-upstream policy landed (`877eede`, `04c7919`). See [DEBLOAT_LOG.md](../DEBLOAT_LOG.md) 3.2 to
+3.4. This file is kept as the record of how the Phase 3 suite was run; the open items are in
+[DEBLOAT_REPORT.md](../DEBLOAT_REPORT.md) under "Known risks" and "What to remove next".
 
 Branch `debloat/wip` = `debloat/overnight` plus uncommitted work from the cloud run. Merge it
 back into `debloat/overnight` only once the full suite is classified and green, or every
