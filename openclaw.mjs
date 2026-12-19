@@ -6,6 +6,7 @@ import module from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isForegroundGatewayRunArgv } from "./gateway-run-argv.mjs";
 import {
   enableOpenClawCompileCache,
   resolveOpenClawCompileCacheDirectory,
@@ -35,6 +36,95 @@ const { detectCurrentSqliteCapabilities, nodeRuntimeFailure, nodeRuntimeNote } =
 const RECOMMENDED_NODE_MAJOR = 26;
 const SUPPORTED_NODE_RANGE = ">=24.16.0 <25, or >=26.1.0";
 const COMPILE_CACHE_DISABLED_RESPAWNED_ENV = "OPENCLAW_COMPILE_CACHE_DISABLED_RESPAWNED";
+
+// Lean fork: on Linux the foreground Gateway runs on jemalloc when the library is installed.
+// Worker threads come and go, and glibc keeps the memory they freed in per-thread arenas;
+// jemalloc hands it back within about a second (measured: 1,197 MB -> about 1,025 MB idle).
+// process.execve swaps the allocator in place: same PID, no wrapper process.
+// Opt out with OPENCLAW_ALLOCATOR=system; point OPENCLAW_JEMALLOC_PATH at a nonstandard library.
+const ALLOCATOR_REEXEC_ENV = "OPENCLAW_ALLOCATOR_REEXEC";
+const ALLOCATOR_PREVIOUS_ENV_PREFIX = "OPENCLAW_ALLOCATOR_PREVIOUS_";
+const JEMALLOC_LIBRARY_CANDIDATES = [
+  "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2",
+  "/usr/lib/aarch64-linux-gnu/libjemalloc.so.2",
+  "/usr/lib64/libjemalloc.so.2",
+  "/usr/lib/libjemalloc.so.2",
+  "/usr/local/lib/libjemalloc.so.2",
+];
+const JEMALLOC_DEFAULT_CONF =
+  "background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:2";
+
+function resolveGatewayAllocatorEnv(argv = process.argv, env = process.env) {
+  if (
+    process.platform !== "linux" ||
+    process.versions.bun ||
+    typeof process.execve !== "function"
+  ) {
+    return undefined;
+  }
+  const choice = env.OPENCLAW_ALLOCATOR?.trim().toLowerCase();
+  if (choice === "system" || choice === "glibc" || choice === "off" || choice === "0") {
+    return undefined;
+  }
+  if (env[ALLOCATOR_REEXEC_ENV] === "1" || (env.LD_PRELOAD ?? "").includes("jemalloc")) {
+    return undefined;
+  }
+  if (!isForegroundGatewayRunArgv(argv)) {
+    return undefined;
+  }
+  const configured = env.OPENCLAW_JEMALLOC_PATH?.trim();
+  const library =
+    configured || JEMALLOC_LIBRARY_CANDIDATES.find((candidate) => existsSync(candidate));
+  if (!library || !existsSync(library)) {
+    return undefined;
+  }
+  const next = { ...env, [ALLOCATOR_REEXEC_ENV]: "1" };
+  for (const key of ["LD_PRELOAD", "MALLOC_CONF"]) {
+    if (env[key] !== undefined) {
+      next[`${ALLOCATOR_PREVIOUS_ENV_PREFIX}${key}`] = env[key];
+    }
+  }
+  next.LD_PRELOAD = env.LD_PRELOAD ? `${library}:${env.LD_PRELOAD}` : library;
+  next.MALLOC_CONF = env.MALLOC_CONF ?? JEMALLOC_DEFAULT_CONF;
+  return next;
+}
+
+/** After the swap, give child processes (exec tool, helpers) the environment the user started with. */
+function restoreAllocatorChildEnv(env = process.env) {
+  if (env[ALLOCATOR_REEXEC_ENV] !== "1") {
+    return;
+  }
+  for (const key of ["LD_PRELOAD", "MALLOC_CONF"]) {
+    const previous = env[`${ALLOCATOR_PREVIOUS_ENV_PREFIX}${key}`];
+    if (previous === undefined) {
+      delete env[key];
+    } else {
+      env[key] = previous;
+    }
+    delete env[`${ALLOCATOR_PREVIOUS_ENV_PREFIX}${key}`];
+  }
+  delete env[ALLOCATOR_REEXEC_ENV];
+}
+
+function reexecGatewayWithJemallocIfAvailable() {
+  const env = resolveGatewayAllocatorEnv();
+  if (!env) {
+    restoreAllocatorChildEnv();
+    return;
+  }
+  try {
+    process.execve(
+      process.execPath,
+      [process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+      env,
+    );
+  } catch (error) {
+    // Keep the system allocator rather than failing startup.
+    process.stderr.write(
+      `openclaw: could not switch the Gateway to jemalloc (${error instanceof Error ? error.message : String(error)}); using the system allocator.\n`,
+    );
+  }
+}
 
 const ensureSupportedRuntimeVersion = async () => {
   if (process.versions.bun) {
@@ -627,6 +717,7 @@ if (isBrowserNativeHostInvocation) {
 }
 
 async function runLauncher() {
+  reexecGatewayWithJemallocIfAvailable();
   // Resolve Node before loading pending package lifecycle code or any built runtime modules.
   const waitingForNodeUpdateRespawn = await ensureSupportedRuntimeVersion();
   if (waitingForNodeUpdateRespawn) {
