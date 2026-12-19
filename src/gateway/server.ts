@@ -122,7 +122,14 @@ async function startGatewayServerWithRuntime(
     }
   };
   // Gateway brokerage targets Linux's page-table copy cost.
-  if (process.platform !== "linux" || !supportsSpawnBrokerCommandTransport()) {
+  // Lean fork: the broker is a second Node process (about 75 MB) kept for the Gateway's lifetime.
+  // Without it commands spawn directly from the Gateway, as on macOS and Windows; with a Gateway
+  // under 1 GB that copy costs milliseconds. OPENCLAW_SPAWN_BROKER=1 turns the broker back on.
+  if (
+    process.platform !== "linux" ||
+    !supportsSpawnBrokerCommandTransport() ||
+    process.env.OPENCLAW_SPAWN_BROKER?.trim() !== "1"
+  ) {
     return await start();
   }
   const { startGatewaySpawnBroker, runWithSpawnBroker } =

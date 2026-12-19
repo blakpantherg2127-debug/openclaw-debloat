@@ -571,3 +571,47 @@ After `core/idle-threads` was merged (#3), the owner asked to keep slimming thre
 - Caveat: these runs use a source checkout. There the DuckDuckGo web-search contract is loaded
   from `extensions/duckduckgo/*.ts` through jiti (and jiti's Babel bundle, about 1.5 MB of source)
   even though `dist/extensions/duckduckgo` has the built file; a packaged install may not pay it.
+
+### 4.5 Startup peak and helpers that stay up (branch `core/lean-startup`)
+
+The owner picked five more cuts: the startup peak, the skills discovery thread, the read-only
+SQLite helper process, the spawn broker process and the three heartbeat threads.
+
+- Startup timeline (`/proc` sampled every 2 s from launch, lean profile, jemalloc): about 16
+  worker threads start within seconds of readiness (session target discovery, usage costs,
+  projection, entry lists, history and maintenance prewarm, memory search, model catalog, skills
+  discovery), and the process tree peaked at about 2,040 MB before they retire.
+- Young generation: `openclaw.mjs` sets `--max-semi-space-size=2` through `v8.setFlagsFromString`
+  for a foreground `gateway run`, which applies to every isolate created afterwards (all worker
+  threads). Peak about 2,040 MB -> 1,702 MB, same steady state. A startup flag
+  (`NODE_OPTIONS=--max-semi-space-size=2`) measured 1,833 MB. `OPENCLAW_SEMI_SPACE_MB` overrides,
+  0 keeps V8's default.
+- Prewarm: the `session-history-worker` and `memory-search` items of the post-ready handler prewarm
+  only start worker threads early; they are skipped unless `OPENCLAW_PREWARM_WORKERS=1`. The
+  subagent-recovery prewarm stays, since restored wakes depend on it.
+- Skills discovery: the worker exits 30 s after a scan (`idleTimeoutMs` 0 -> 30,000), and watched
+  roots are rescanned every 5 minutes instead of every minute (`OPENCLAW_SKILLS_REFRESH_MS`).
+  Explicit refreshes still scan at once.
+- Read-only SQLite helper: the Gateway keeps one read-only worker scope for its life, so its child
+  process(es) stayed up. They now close after 60 s without scoped reads and restart on the next.
+- Spawn broker: off unless `OPENCLAW_SPAWN_BROKER=1`; commands spawn directly from the Gateway, as
+  on macOS and Windows. The broker only avoids page-table copies on Linux spawns.
+- Tests updated: the prewarm and broker lifetime suites set the opt-in variables (they cover the
+  upstream paths), a new case checks that worker prewarms are skipped by default, and the skills
+  suites advance by `SKILLS_PASSIVE_REFRESH_MS`.
+
+| Lean profile, jemalloc | Startup peak   | 60 s           | 3-5 min idle   | Processes at idle |
+| ---------------------- | -------------- | -------------- | -------------- | ----------------- |
+| `f950137b` (after 4.4) | 2,033-2,043 MB | 1,536-1,582 MB | 857 MB (5 min) | 3                 |
+| `core/lean-startup`    | 1,636 MB       | 1,379 MB       | 614-619 MB     | 1                 |
+
+- Idle rises to about 720-745 MB for a minute when periodic work (the 5-minute skills scan,
+  maintenance) starts its threads, then falls back.
+- The startup peak is still well above 1 GB: the startup work itself needs about 15 isolates at
+  once. A 1 GB server would need swap to start the Gateway.
+- Not done: merging the three heartbeat threads (state-owner heartbeat, state-lease heartbeat,
+  native worker lifecycle) into one. Each has its own worker lifecycle that lock-loss detection
+  relies on; a shared host thread would save about 17 MB per merged thread but needs a multi-role
+  thread with its own failure handling. Left for a separate decision.
+- Checks: `pnpm build` and `pnpm tsgo:core` pass; 22 related test files pass, plus
+  `test/openclaw-launcher.e2e.test.ts` run alone after a clean rebuild (131 passed, 2 skipped).

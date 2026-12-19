@@ -14,7 +14,25 @@ type GatewayHandlerPrewarmItem = {
   load: (isCancelled: () => boolean) => Promise<unknown>;
 };
 
+/**
+ * Lean fork: prewarm items that only start worker threads early (each a separate isolate of
+ * 30-70 MB) are skipped unless OPENCLAW_PREWARM_WORKERS=1. They improve the first request's latency,
+ * but at startup they stack on top of every other thread and push the Gateway's memory peak.
+ */
+const WORKER_PREWARM_ITEMS = new Set(["session-history-worker", "memory-search"]);
+
+function shouldPrewarmWorkers(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OPENCLAW_PREWARM_WORKERS?.trim() === "1";
+}
+
 function gatewayPrewarmItems(getConfig: () => OpenClawConfig): GatewayHandlerPrewarmItem[] {
+  const items = allGatewayPrewarmItems(getConfig);
+  return shouldPrewarmWorkers()
+    ? items
+    : items.filter((item) => !WORKER_PREWARM_ITEMS.has(item.name));
+}
+
+function allGatewayPrewarmItems(getConfig: () => OpenClawConfig): GatewayHandlerPrewarmItem[] {
   return [
     {
       name: "session-history-worker",

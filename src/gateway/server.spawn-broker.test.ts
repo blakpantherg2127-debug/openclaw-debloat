@@ -105,11 +105,19 @@ function holdAdmissionCleanup(admission: AgentDatabaseStartupAdmission) {
 describe.skipIf(process.platform === "win32")("Gateway spawn broker lifetime", () => {
   const nodeIt = process.versions.bun ? it.skip : it;
   const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const brokerSetting = process.env.OPENCLAW_SPAWN_BROKER;
   beforeAll(() => {
     Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+    // The lean fork leaves the broker off unless OPENCLAW_SPAWN_BROKER=1; these cases cover it.
+    process.env.OPENCLAW_SPAWN_BROKER = "1";
   });
   afterAll(() => {
     Object.defineProperty(process, "platform", platform);
+    if (brokerSetting === undefined) {
+      delete process.env.OPENCLAW_SPAWN_BROKER;
+    } else {
+      process.env.OPENCLAW_SPAWN_BROKER = brokerSetting;
+    }
   });
   afterEach(() => {
     observed.beforeAdopt = undefined;

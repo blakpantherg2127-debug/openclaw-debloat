@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Worker } from "node:worker_threads";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { openFixtureReceiptChannel } from "../../test/helpers/fixture-receipts.js";
 import { withinTest } from "../../test/helpers/promise.js";
 import { observeHostDataSql } from "../../test/helpers/sqlite-statement-execution-counter.js";
@@ -75,6 +75,11 @@ afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   }
+});
+
+// These cases cover the brokered Linux startup; the lean fork leaves the broker off by default.
+beforeEach(() => {
+  vi.stubEnv("OPENCLAW_SPAWN_BROKER", "1");
 });
 
 function pauseIntegrityInspections(params: {

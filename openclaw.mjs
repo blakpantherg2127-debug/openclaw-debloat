@@ -6,6 +6,7 @@ import module from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { setFlagsFromString } from "node:v8";
 import { isForegroundGatewayRunArgv } from "./gateway-run-argv.mjs";
 import {
   enableOpenClawCompileCache,
@@ -104,6 +105,28 @@ function restoreAllocatorChildEnv(env = process.env) {
     delete env[`${ALLOCATOR_PREVIOUS_ENV_PREFIX}${key}`];
   }
   delete env[ALLOCATOR_REEXEC_ENV];
+}
+
+// Lean fork: the foreground Gateway starts about 15 worker threads within seconds, and each new
+// isolate grows its young generation to V8's default (up to 3 x 16 MB semi-spaces) while it
+// compiles. A 2 MB semi-space for isolates created from here on cut the startup peak from about
+// 2,040 MB to 1,717 MB with the same steady state. OPENCLAW_SEMI_SPACE_MB=0 keeps V8's default.
+const GATEWAY_SEMI_SPACE_MB_DEFAULT = 2;
+
+function limitGatewayYoungGeneration(argv = process.argv, env = process.env) {
+  if (process.versions.bun || !isForegroundGatewayRunArgv(argv)) {
+    return;
+  }
+  const flags = `${process.execArgv.join(" ")} ${env.NODE_OPTIONS ?? ""}`;
+  if (/--(?:max|min)[-_]semi[-_]space[-_]size/u.test(flags)) {
+    return;
+  }
+  const configured = env.OPENCLAW_SEMI_SPACE_MB?.trim();
+  const megabytes = configured ? Number(configured) : GATEWAY_SEMI_SPACE_MB_DEFAULT;
+  if (!Number.isInteger(megabytes) || megabytes <= 0 || megabytes > 64) {
+    return;
+  }
+  setFlagsFromString(`--max-semi-space-size=${megabytes}`);
 }
 
 function reexecGatewayWithJemallocIfAvailable() {
@@ -718,6 +741,7 @@ if (isBrowserNativeHostInvocation) {
 
 async function runLauncher() {
   reexecGatewayWithJemallocIfAvailable();
+  limitGatewayYoungGeneration();
   // Resolve Node before loading pending package lifecycle code or any built runtime modules.
   const waitingForNodeUpdateRespawn = await ensureSupportedRuntimeVersion();
   if (waitingForNodeUpdateRespawn) {

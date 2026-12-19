@@ -45,7 +45,19 @@ export { registerSkillsChangeListener } from "./refresh-state.js";
 
 const log = createSubsystemLogger("gateway/skills");
 const runInDiscoveryContext = AsyncLocalStorage.snapshot();
-const PASSIVE_REFRESH_MS = 60_000;
+/**
+ * Lean fork: watched skill roots are rescanned every 5 minutes (upstream: 1), and the discovery
+ * worker exits 30 s after a scan instead of staying up for the Gateway's lifetime (about 60 MB).
+ * OPENCLAW_SKILLS_REFRESH_MS sets the interval; an explicit refresh still scans at once.
+ */
+export const SKILLS_PASSIVE_REFRESH_MS = resolveSkillsPassiveRefreshMs();
+const PASSIVE_REFRESH_MS = SKILLS_PASSIVE_REFRESH_MS;
+const DISCOVERY_WORKER_IDLE_MS = 30_000;
+
+function resolveSkillsPassiveRefreshMs(env: NodeJS.ProcessEnv = process.env): number {
+  const configured = Number(env.OPENCLAW_SKILLS_REFRESH_MS?.trim());
+  return Number.isInteger(configured) && configured >= 1_000 ? configured : 5 * 60_000;
+}
 const MAX_SOURCES = 128;
 type Source = {
   request: WorkspaceSkillSourceRequest;
@@ -78,7 +90,7 @@ function pool() {
       new WorkerTaskPool({
         workerUrl: resolveRuntimeWorkerUrl(runtimeProcessEntrypoints.skillsDiscovery),
         workerClass: "singleton",
-        idleTimeoutMs: 0,
+        idleTimeoutMs: DISCOVERY_WORKER_IDLE_MS,
       }),
   ));
 }

@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAutoCleanupTempDirTracker } from "../../../test/helpers/temp-dir.js";
 import { writeSkill } from "../test-support/e2e-test-helpers.js";
 import { getSkillsSnapshotVersion, registerSkillsChangeListener } from "./refresh-state.js";
-import { closeSkillsWatchers, refreshSkillsDiscovery } from "./refresh.js";
+import {
+  closeSkillsWatchers,
+  refreshSkillsDiscovery,
+  SKILLS_PASSIVE_REFRESH_MS,
+} from "./refresh.js";
 import { resolveReusableWorkspaceSkillSnapshot } from "./session-snapshot.js";
 
 const tempDirs = useAutoCleanupTempDirTracker((cleanup) =>
@@ -40,7 +44,7 @@ describe("content-addressed skill refresh", () => {
     const params = { workspaceDir, config, watch: false };
     const original = await resolveReusableWorkspaceSkillSnapshot(params);
     await writeSkill({ dir: skillDir, name: "demo", description: "Passive change" });
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
     const unobserved = await resolveReusableWorkspaceSkillSnapshot({
       ...params,
       existingSnapshot: original.snapshot,
@@ -58,7 +62,7 @@ describe("content-addressed skill refresh", () => {
         }
       });
     });
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
     await published;
     const observed = await resolveReusableWorkspaceSkillSnapshot({
       ...params,
@@ -79,7 +83,7 @@ describe("content-addressed skill refresh", () => {
     const changed = vi.fn();
     const unregister = registerSkillsChangeListener(changed);
     try {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
       const next = await resolveReusableWorkspaceSkillSnapshot({
         ...params,
         existingSnapshot: first.snapshot,
@@ -89,7 +93,7 @@ describe("content-addressed skill refresh", () => {
       expect(next.shouldRefresh).toBe(false);
       expect(changed).not.toHaveBeenCalled();
       await fs.appendFile(path.join(skillDir, "SKILL.md"), "\nNew instructions\n");
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
       const edited = await resolveReusableWorkspaceSkillSnapshot({
         ...params,
         existingSnapshot: first.snapshot,
@@ -221,7 +225,7 @@ describe("content-addressed skill refresh", () => {
     const first = await resolveReusableWorkspaceSkillSnapshot(params);
     await fs.rename(workspaceDir, path.join(tempDirs.make("skills-content-old-"), "workspace"));
     await writeSkill({ dir: skillDir, name: "demo", description: "Replacement workspace" });
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
     const next = await resolveReusableWorkspaceSkillSnapshot({
       ...params,
       existingSnapshot: first.snapshot,
@@ -249,7 +253,7 @@ describe("content-addressed skill refresh", () => {
     expect(first.snapshot.prompt).toContain("Winner");
     const version = getSkillsSnapshotVersion(workspaceDir);
     await fs.appendFile(path.join(loser, "SKILL.md"), "\nChanged loser\n");
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
     const unchanged = await resolveReusableWorkspaceSkillSnapshot({
       ...params,
       existingSnapshot: first.snapshot,
@@ -258,7 +262,7 @@ describe("content-addressed skill refresh", () => {
     expect(unchanged.snapshot).toBe(first.snapshot);
     expect(unchanged.shouldRefresh).toBe(false);
     await fs.unlink(path.join(winner, "SKILL.md"));
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
     const fallback = await resolveReusableWorkspaceSkillSnapshot({
       ...params,
       existingSnapshot: first.snapshot,
