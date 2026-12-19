@@ -540,3 +540,34 @@ and (after the allocator finding) both the allocator switch and code slimming.
 - Cutting those means making synchronous call chains asynchronous or changing how plugins bind to
   core, which risks `openclaw plugins install`. With idle threads now retiring, the estimated idle
   saving is tens of MB, so this was left for the owner to decide.
+
+### 4.4 Slimming the threads that stay up (branch `core/slim-threads`)
+
+After `core/idle-threads` was merged (#3), the owner asked to keep slimming thread code.
+
+- Cron failure classification (`src/plugins/provider-failover.ts`) only reads provider plugins
+  that are already loaded (`registryScope: "loaded"`, which returns before any discovery or load),
+  but it imported `provider-hook-runtime`, whose bindings live in `loader-runtime-load` and pull
+  the whole loader composition (auth stores, model selection, proxy capture, undici) into the
+  SQLite store worker that hosts cron. New `provider-hook-runtime-loaded.ts` builds the same
+  lookups from `provider-hook-runtime-core` with loader callbacks that throw if ever called.
+- `timer-execution-timeout.ts` now imports the session reader on demand (the code already awaited
+  it); it brought config IO and validation into the same worker.
+- Measured `sqlite-store` worker heap at idle: 88 MB -> 61 MB.
+- Found while measuring: since the 1-minute window, every idle read-only agent database cleanup
+  in a worker logged "Idle agent read-only database cleanup failed" ("SQLite admission facts
+  outlived their worker task"). The idle timer kept the async context of the task that armed it,
+  and the task's admission exchange refuses use after the task ends (with the old 30-minute window
+  the same path ran far less often). The cleanup now runs outside the exchange
+  (`runOutsideSqliteDatabaseAdmissionExchange`); the warning no longer appears.
+- Lean profile idle with jemalloc: 975 MB at 240 s, 857 MB at 300 s with 6 worker threads.
+- Left alone (a few MB each, with risk): commander in the channel setup contract (about 125 KB of
+  source, in two workers); the MCP SDK OAuth schemas in `openclaw-state-read` (about 0.8 MB; a lazy
+  `require` would break sealed cloud-worker bundles); the skill library store's gateway
+  authorization imports in the discovery worker (needs `store.ts` split into read and write
+  modules). The larger remaining items are not code size: the skills discovery worker (60-73 MB)
+  and the `sqlite-readonly-location` child process (104 MB) stay up, and the three heartbeat and
+  lifecycle threads cost about 18 MB each.
+- Caveat: these runs use a source checkout. There the DuckDuckGo web-search contract is loaded
+  from `extensions/duckduckgo/*.ts` through jiti (and jiti's Babel bundle, about 1.5 MB of source)
+  even though `dist/extensions/duckduckgo` has the built file; a packaged install may not pay it.
