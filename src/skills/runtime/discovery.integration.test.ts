@@ -64,7 +64,7 @@ it("publishes explicit additions, edits, and removals before refresh resolves", 
   expect(await descriptions()).toEqual([]);
 });
 
-it("coalesces passive edits until the minute boundary and shares one worker", async () => {
+it("coalesces passive edits until the refresh boundary and shares one worker", async () => {
   const other = temporary.make("skills-discovery-other-");
   await descriptions();
   await descriptions(request(other));
@@ -76,7 +76,7 @@ it("coalesces passive edits until the minute boundary and shares one worker", as
   await write("First");
   await write("Final");
   await write("Other", other);
-  await vi.advanceTimersByTimeAsync(59_999);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS - 1);
   expect(await descriptions()).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(await descriptions()).toEqual(["Final"]);

@@ -96,6 +96,8 @@ const { scheduleGatewayHandlerPrewarm, scheduleGatewayPrewarm } =
   await import("./server-startup-handler-prewarm.js");
 
 beforeEach(() => {
+  // Upstream behavior: these cases cover the worker prewarms, which the lean fork makes opt-in.
+  vi.stubEnv("OPENCLAW_PREWARM_WORKERS", "1");
   mocks.events.length = 0;
   mocks.executeRequest.mockClear();
   mocks.prewarmLocalWorkspaceTemplates.mockClear();
@@ -110,6 +112,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   resetGatewayWorkAdmission();
 });
 
@@ -490,3 +493,25 @@ it.each(["close", "restart"] as const)(
     }
   },
 );
+
+it("skips the worker-only prewarms unless OPENCLAW_PREWARM_WORKERS=1", async () => {
+  vi.stubEnv("OPENCLAW_PREWARM_WORKERS", undefined);
+  vi.useFakeTimers();
+  mocks.getMemoryCapabilityRegistration.mockReturnValue({ pluginId: "memory-core" });
+  const cfg: OpenClawConfig = { agents: { entries: {} } };
+  const sidecar = scheduleGatewayHandlerPrewarm({
+    scheduler: createTestGatewayScheduler("fake-timers"),
+    getConfig: () => cfg,
+    log: { warn: vi.fn() },
+  });
+  try {
+    do {
+      await vi.runAllTimersAsync();
+      await vi.dynamicImportSettled();
+    } while (vi.getTimerCount() > 0);
+    expect(mocks.prewarmGatewaySessionHistory).not.toHaveBeenCalled();
+    expect(mocks.prewarmMemorySearchWorker).not.toHaveBeenCalled();
+  } finally {
+    await sidecar.stop();
+  }
+});
