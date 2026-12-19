@@ -1,4 +1,3 @@
-import { readSessionEntryReadOnlyInWorker } from "../../config/sessions/session-entry-read-runtime.js";
 import type { HeartbeatWakeRequest } from "../../infra/heartbeat-wake.js";
 import { normalizeAgentId, resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
 import type { OpenClawStateWorkerContext } from "../../state/openclaw-state-worker-context.types.js";
@@ -130,6 +129,10 @@ export async function resolveMainSessionCronDeliveryContext(
     return undefined;
   }
   try {
+    // Lean fork: loaded on demand. A static import put the session reader (about 2 MB of source,
+    // including config IO and validation) into the long-lived SQLite store worker that hosts cron.
+    const { readSessionEntryReadOnlyInWorker } =
+      await import("../../config/sessions/session-entry-read-runtime.js");
     const sessionEntry = await readSessionEntryReadOnlyInWorker({
       agentId,
       sessionKey: targetSessionKey,

@@ -3,7 +3,7 @@ import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
   resolveLoadedProviderRuntimePlugin,
   resolveLoadedProviderPluginsForHooks,
-} from "./provider-hook-runtime.js";
+} from "./provider-hook-runtime-loaded.js";
 import type { ProviderFailoverErrorContext, ProviderPlugin } from "./types.js";
 
 function isFailoverReason(value: unknown): value is FailoverReason {
