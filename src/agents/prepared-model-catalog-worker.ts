@@ -85,6 +85,10 @@ type GatewayCatalogPool = {
   recovery?: Promise<void>;
   recover: (error: Error) => Promise<void>;
   validate?: (result: PreparedModelWorkerResult) => void;
+  /** Lean fork: retires the shared worker once it has served no request for a while. */
+  idleTimer?: NodeJS.Timeout;
+  /** Closed by idle retirement, not by a failure: its borrowers move to a fresh pool. */
+  idleRetired?: true;
 };
 const gatewayCatalog = resolveGlobalSingleton<{
   current?: GatewayCatalogPool;
@@ -92,6 +96,42 @@ const gatewayCatalog = resolveGlobalSingleton<{
   // Process lifetime: a failed pool is replaced, so the replacement's own counters restart at zero.
   workerFailures?: number;
 }>(Symbol.for("openclaw.gatewayModelCatalogPool"), () => ({}));
+
+/**
+ * Lean fork: the catalog worker holds a full isolate (about 100 MB at idle) for the Gateway's
+ * lifetime, though it only answers catalog and auth-refresh requests. Close it after a quiet
+ * minute; the next request builds a fresh pool for the current plugin generation, which costs one
+ * worker start. Plugin source is captured again at that start, so a plugin edited on disk without a
+ * plugin-cache rotation is picked up by the new worker (upstream keeps the first capture).
+ */
+export const GATEWAY_CATALOG_IDLE_RETIRE_MS = 60_000;
+
+function armGatewayCatalogIdleRetirement(owner: GatewayCatalogPool): void {
+  clearTimeout(owner.idleTimer);
+  owner.idleTimer = setTimeout(() => {
+    owner.idleTimer = undefined;
+    if (
+      gatewayCatalog.current !== owner ||
+      gatewayCatalog.rotating ||
+      owner.recovery ||
+      owner.closing ||
+      owner.pool.isClosed
+    ) {
+      return;
+    }
+    const snapshot = owner.pool.getSnapshot();
+    if (snapshot.activeTasks > 0 || snapshot.pendingTasks > 0) {
+      armGatewayCatalogIdleRetirement(owner);
+      return;
+    }
+    owner.idleRetired = true;
+    gatewayCatalog.current = undefined;
+    void owner.close().catch((error: unknown) => {
+      process.emitWarning(`Gateway catalog worker failed to retire after idle: ${String(error)}`);
+    });
+  }, GATEWAY_CATALOG_IDLE_RETIRE_MS);
+  owner.idleTimer.unref();
+}
 
 export function getPreparedModelCatalogWorkerPoolSnapshot() {
   return {
@@ -165,6 +205,8 @@ async function getGatewayCatalogPool(
             })()),
       close: async (error) => {
         current.closing = true;
+        clearTimeout(current.idleTimer);
+        current.idleTimer = undefined;
         signal.removeEventListener("abort", retire);
         await current.pool.close(error);
         current.validate = undefined;
@@ -475,6 +517,8 @@ export function createPreparedModelCatalogWorker(
       if (shared) {
         sharedOwner = shared;
         shared.borrowers.add(borrower);
+        clearTimeout(shared.idleTimer);
+        shared.idleTimer = undefined;
       }
       requestPool = pool =
         shared?.pool ??
@@ -557,6 +601,7 @@ export function createPreparedModelCatalogWorker(
         gatewayOwned &&
         sharedOwner &&
         sharedOwner.pool.isClosed &&
+        !sharedOwner.idleRetired &&
         !(failure instanceof PreparedModelRuntimePublicationSupersededError)
       ) {
         // Recovery can abort parent capture before this request receives a pool. A known
@@ -584,6 +629,9 @@ export function createPreparedModelCatalogWorker(
         tasks.delete(pending);
       }
       clearTimeout(timeout);
+      if (gatewayOwned && sharedOwner && gatewayCatalog.current === sharedOwner) {
+        armGatewayCatalogIdleRetirement(sharedOwner);
+      }
     }
     if (message.status === "failed") {
       throw new Error(message.error);
