@@ -460,3 +460,83 @@ of core files with no test proof possible here in reasonable time.
   directions: some cases and unused helpers the script prunes are still on the branch, and a few
   the branch dropped the script keeps; the lockfile gains one deprecation note). Re-running the
   script on the branch itself still changes nothing. Worth reconciling before any upstream sync.
+
+## Phase 4: core memory (lean personal Telegram assistant)
+
+Goal set with the owner on 2026-12-19: a personal Telegram assistant that runs cheaply on a small
+server, with idle memory as the number to drive down. Measure first, then change only what the
+owner picks.
+
+### 4.1 Where the idle memory goes (branch `cef5445`, lean profile, Node 24.21.0, 4 vCPU)
+
+- Method: `scripts/debloat/tools/gw.sh` isolated Gateway, process-tree RSS from `/proc`, the Node
+  inspector (`SIGUSR1`) for heap statistics and snapshots of the main thread and of each worker
+  thread (`NodeWorker` domain), and a `module.registerHooks` resolve tracer per thread.
+- Idle after 60 s: 1,625 MB in 3 processes (main 1,407 MB, `spawn-broker` 74 MB,
+  `sqlite-readonly-location` child 137 MB); 1,509 MB after 5 minutes. A source checkout has no
+  compile-cache respawn wrapper, so there is no fourth process here.
+- Main process: JS heap 250 MB (100 MB of it is module source text), plus 15 worker threads with
+  their own isolates, about 690 MB of heap between them: six session-transcript lanes
+  (46+33+71+56+36+40 MB), prepared model catalog 108, two `sqlite-store` (88, 32), two
+  `openclaw-state-read` (35, 35), skills discovery 60, and three small heartbeat/lifecycle threads
+  (about 18 each).
+- Each worker loads 6-22 MB of application source on its own (strings plus bytecode), so even a
+  small worker costs 20-90 MB.
+- The worker count does not depend on CPUs: pinned to 1 and 2 CPUs (`taskset`) the Gateway still
+  starts 15 threads and idles at 1,619 / 1,602 MB, so a small server pays the same.
+- Why they stay: most worker owners wait on `SQLITE_IDLE_HANDLE_TTL_MS` (30 minutes) before
+  retiring, and the model catalog pool never idles out (`idleTimeoutMs: 0`). A Gateway left idle
+  for 33 minutes still held 1,446 MB and 11 threads.
+- Freed thread memory is not returned: after workers exit, `malloc_trim(0)` (via gdb) took the main
+  process from 1,012 to 854 MB. glibc keeps it in per-thread arenas.
+- Allocator settings alone (`MALLOC_ARENA_MAX=2`, trim threshold) saved about 70 MB at 60 s, within
+  the ±5% run-to-run noise. `--optimize-for-size` is not allowed in `NODE_OPTIONS`.
+
+### 4.2 Idle threads retire after one minute; jemalloc (branch `core/idle-threads`)
+
+Owner's picks from the ranked list: fewer transcript threads, close the catalog thread when done,
+and (after the allocator finding) both the allocator switch and code slimming.
+
+- Transcript threads: the lanes cannot share one worker (the code documents deadlocks between
+  search, history and target-discovery reads), so instead every owner that waits on the shared
+  idle-handle window now retires after 1 minute: `SQLITE_IDLE_HANDLE_TTL_MS` 30 min -> 60 s. This
+  also retires the second `sqlite-store` and `openclaw-state-read` workers.
+- Model catalog: the Gateway's shared catalog pool closes after 60 s without requests
+  (`GATEWAY_CATALOG_IDLE_RETIRE_MS`); the next catalog or auth request starts a fresh pool. An idle
+  close is marked so request failures do not trigger catalog recovery. Trade-off: plugin source is
+  captured again at the next worker start.
+- Allocator: `openclaw.mjs` re-executes a foreground `gateway run` on Linux with jemalloc
+  (`LD_PRELOAD`, `background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:2`) through
+  `process.execve`, so the PID stays and no wrapper process is added. The new process restores the
+  original `LD_PRELOAD`/`MALLOC_CONF` before anything else runs, so helper processes and exec-tool
+  commands do not inherit jemalloc. Skipped when the library is absent, with Bun, on other
+  platforms, or with `OPENCLAW_ALLOCATOR=system`; `OPENCLAW_JEMALLOC_PATH` names a nonstandard
+  library. The Docker image installs `libjemalloc2`.
+- Two tests encoded the 30-minute window (`session-transcript-worker-lanes`, "ten-minute gaps";
+  `session-accessor.sqlite-reclamation-worker`, a 61 s gap): their gaps now sit inside the window.
+
+| Lean profile, idle       | 60 s     | 150 s    | 240 s            | Threads at 240 s |
+| ------------------------ | -------- | -------- | ---------------- | ---------------- |
+| `cef5445` (before)       | 1,625 MB | -        | 1,509 MB (5 min) | 15               |
+| TTL + catalog retirement | 1,660 MB | 1,185 MB | 1,197 MB         | 6-7              |
+| + jemalloc               | 1,657 MB | 1,027 MB | 1,020 MB         | 7                |
+
+- The first minute is unchanged: startup work still spawns the threads; they now leave a minute
+  after they go quiet instead of after half an hour.
+- Left at idle: `sqlite-store` (88 MB heap; hosts the cron scheduler), skills discovery (73),
+  `openclaw-state-read` (36), owner heartbeat (18), state-lease heartbeat (19), native lifecycle
+  (17), plus the `spawn-broker` (74 MB) and `sqlite-readonly-location` (104 MB) child processes.
+
+### 4.3 Slimming each thread's code (investigated, not changed)
+
+- Tracing every resolution per thread shows no single import to cut. Rolldown chunks follow the
+  real static import graph, and the code is densely linked: in a transcript worker, 8 MB of its
+  17 MB hangs off `combined-store-gateway`, which the worker needs for topology reads; below that,
+  no module dominates more than about 1 MB of source.
+- The threads still running at idle load what their features use: `sqlite-store` hosts the cron
+  scheduler, whose failure classifier reaches the plugin binding registry
+  (`provider-hook-runtime` -> `loader-runtime-load`, 8.4 MB of 20.7 MB); `openclaw-state-read`
+  reads MCP OAuth rows and so loads the MCP SDK's zod schemas (about 0.8 MB of 8.9 MB).
+- Cutting those means making synchronous call chains asynchronous or changing how plugins bind to
+  core, which risks `openclaw plugins install`. With idle threads now retiring, the estimated idle
+  saving is tens of MB, so this was left for the owner to decide.
