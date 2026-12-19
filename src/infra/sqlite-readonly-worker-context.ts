@@ -18,6 +18,9 @@ export type SqliteReadOnlyWorkerScope = {
     session: ReturnType<typeof createSqliteReadOnlyWorkerSession>;
   };
   readTail: Promise<void>;
+  /** Lean fork: scoped reads in flight; the idle timer retires the children only at zero. */
+  reads?: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
 };
 export const readOnlyWorkerScope = new AsyncLocalStorage<SqliteReadOnlyWorkerScope>();
 

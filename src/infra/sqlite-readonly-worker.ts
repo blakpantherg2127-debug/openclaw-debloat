@@ -157,6 +157,8 @@ export function createSqliteReadOnlyWorkerScope(options?: {
       closing ??= (async () => {
         options?.signal.removeEventListener("abort", abort);
         scope.active = false;
+        clearTimeout(scope.idleTimer);
+        scope.idleTimer = undefined;
         scope.controller.abort(new Error("SQLite read-only worker scope closed"));
         await Promise.allSettled(scope.pending);
         const closed = await Promise.allSettled([
@@ -371,9 +373,10 @@ export function runSqliteReadOnlyWorker(
     if (scopedOptions.mode === "auth-profile-rows" || scopedOptions.mode === "operation") {
       const launch = captureSqliteReadOnlyWorkerLaunch(scopedOptions.env, scopedOptions.source);
       const observation = trackSqliteRead(scopedOptions);
-      const operation = scope.readTail.then(() =>
-        runSqliteScopedReadWorker(pathname, scopedOptions, launch, scope, observation),
-      );
+      beginScopedChildUse(scope);
+      const operation = scope.readTail
+        .then(() => runSqliteScopedReadWorker(pathname, scopedOptions, launch, scope, observation))
+        .finally(() => endScopedChildUse(scope));
       // Source locks are process-owned. Keep admitted reads serial even for different databases.
       scope.readTail = runInDetachedAsyncContext(() =>
         operation.then(
@@ -387,6 +390,7 @@ export function runSqliteReadOnlyWorker(
       if (!useScopedWorker) {
         return runSqliteReadOnlyWorkerOnce(pathname, scopedOptions);
       }
+      beginScopedChildUse(scope);
       try {
         const launch = captureSqliteReadOnlyWorkerLaunch();
         if (!scope.worker?.compatible(launch)) {
@@ -397,9 +401,53 @@ export function runSqliteReadOnlyWorker(
         return await scope.worker.run(pathname, scopedOptions);
       } finally {
         scope.busy = false;
+        endScopedChildUse(scope);
       }
     })();
   });
+}
+
+/**
+ * Lean fork: the Gateway keeps one read-only scope for its whole life, so its helper child
+ * processes (about 100 MB each) stayed up after startup. Retire them after a quiet minute; the next
+ * scoped read starts a fresh child, exactly as after a retired or failed one.
+ */
+const SCOPED_CHILD_IDLE_MS = 60_000;
+
+function beginScopedChildUse(scope: SqliteReadOnlyWorkerScope): void {
+  scope.reads = (scope.reads ?? 0) + 1;
+  clearTimeout(scope.idleTimer);
+  scope.idleTimer = undefined;
+}
+
+function endScopedChildUse(scope: SqliteReadOnlyWorkerScope): void {
+  scope.reads = Math.max(0, (scope.reads ?? 1) - 1);
+  if (scope.reads > 0 || !scope.active || (!scope.worker && !scope.readWorker)) {
+    return;
+  }
+  clearTimeout(scope.idleTimer);
+  scope.idleTimer = runInDetachedAsyncContext(() =>
+    setTimeout(() => {
+      scope.idleTimer = undefined;
+      if (!scope.active || scope.busy || (scope.reads ?? 0) > 0) {
+        return;
+      }
+      const worker = scope.worker;
+      const readWorker = scope.readWorker?.session;
+      scope.worker = undefined;
+      scope.readWorker = undefined;
+      void Promise.allSettled([worker?.close(), readWorker?.close()]).then((results) => {
+        for (const result of results) {
+          if (result.status === "rejected") {
+            process.emitWarning(
+              `SQLite read-only helper failed to retire after idle: ${String(result.reason)}`,
+            );
+          }
+        }
+      });
+    }, SCOPED_CHILD_IDLE_MS),
+  );
+  scope.idleTimer.unref?.();
 }
 
 function trackSqliteRead(options: SqliteAuthProfileReadOptions | SqliteReadOnlyOperationOptions) {
