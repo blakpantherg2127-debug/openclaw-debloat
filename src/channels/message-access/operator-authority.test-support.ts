@@ -31,7 +31,7 @@ export function createCommandOwnerTestGateway(cfg: OpenClawConfig) {
 export async function withAdminIngress(
   run: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>,
   authority: "role" | "identity-grant" = "role",
-  channelId: "discord" | "slack" = "discord",
+  channelId: "discord" | "slack" | "telegram" = "discord",
 ) {
   const registry = channelId === "slack" ? captureActivePluginRegistrySnapshot() : undefined;
   if (registry) {
@@ -69,7 +69,7 @@ export async function withAdminIngress(
 async function createFixture(
   state: OpenClawTestState,
   authority: "role" | "identity-grant",
-  channelId: "discord" | "slack",
+  channelId: "discord" | "slack" | "telegram",
 ) {
   const cfg: OpenClawConfig = {
     channels: { [channelId]: { accounts: { team: { allowFrom: ["*"] } } } },

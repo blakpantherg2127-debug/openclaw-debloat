@@ -17,7 +17,7 @@ vi.mock("../plugins/plugin-metadata-snapshot.js", async (importOriginal) => {
   const resolveSnapshot = (params: Parameters<typeof actual.resolvePluginMetadataSnapshot>[0]) => {
     snapshot ??= actual.loadPluginMetadataSnapshot({
       ...params,
-      pluginIds: ["codex", "discord", "openclaw-mem0"],
+      pluginIds: ["codex", "telegram", "openclaw-mem0"],
       pluginIdScope: undefined,
     });
     return snapshot;

@@ -14,6 +14,7 @@ describe("database-worker test routing registry", () => {
     "src/agents/prepared-model-runtime.hot-reload-dispatch.test.ts",
     "src/wizard/setup.inference-recovery.integration.test.ts",
     "src/auto-reply/reply/commands-acp.owner.test.ts",
+    "src/auto-reply/reply/commands-config.owner.test.ts",
     "src/auto-reply/reply/commands-plugins.owner.test.ts",
     "src/auto-reply/reply/commands-session-restart.test.ts",
     "src/auto-reply/reply/directive-handling.mixed-inline.test.ts",

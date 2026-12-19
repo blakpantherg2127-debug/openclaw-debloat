@@ -22,6 +22,33 @@ const SEND_SLACK_FIXTURE_FILES = [
   "src/infra/plugin-approval-forwarder.test.ts",
 ];
 
+// Runtime-API guardrail tables list every bundled plugin's runtime-api.ts; drop the rows of
+// removed plugins so the kept plugins stay pinned (DEBLOAT_LOG.md 3.5).
+function pruneRuntimeApiGuardrails(text) {
+  const removed = (id) => removedExtensionIds.has(id);
+  return text
+    .replace(
+      /^(const UNGUARDED_RUNTIME_API_PLUGIN_IDS = \[\n)([\s\S]*?)(^\] as const;)/mu,
+      (_, head, body, tail) =>
+        head +
+        body
+          .split("\n")
+          .filter((line) => !removed(/^ {2}"([^"]+)",$/u.exec(line)?.[1] ?? ""))
+          .join("\n") +
+        tail,
+    )
+    .replace(
+      /^(const RUNTIME_API_EXPORT_GUARDS[^\n]*\n)([\s\S]*?)(^\} as const;)/mu,
+      (_, head, body, tail) =>
+        head +
+        body
+          .split(/(?=^ {2}\[contractPluginPath\()/mu)
+          .filter((entry) => !removed(/pluginId: "([^"]+)"/u.exec(entry)?.[1] ?? ""))
+          .join("") +
+        tail,
+    );
+}
+
 // Plugin ids follow the extension directory name (extensions/<id>).
 export const GROUPS = [
   {
@@ -74,13 +101,11 @@ export const GROUPS = [
       "src/agents/channel-tools.line.test.ts",
       "src/agents/openclaw-tools.session-context.test.ts",
       "src/agents/subagents/announce/subagent-announce-delivery.discord-thread.test.ts",
-      "src/auto-reply/reply/commands-config.owner.test.ts",
       "src/auto-reply/reply/route-reply.imessage.test.ts",
       "src/channels/plugins/contracts/channel-catalog.contract.test.ts",
       "src/channels/plugins/contracts/gateway-auth-artifact.contract.test.ts",
       "src/channels/plugins/contracts/mattermost-read-authority.contract.test.ts",
       "src/channels/plugins/contracts/message-tool-artifact.contract.test.ts",
-      "src/channels/plugins/contracts/session-binding.registry-backed.contract.test.ts",
       "src/channels/plugins/contracts/session-key-artifact.contract.test.ts",
       "src/channels/plugins/contracts/thread-binding-artifact.contract.test.ts",
       "src/commands/agents.identity.persistence.test.ts",
@@ -99,13 +124,11 @@ export const GROUPS = [
       "src/infra/outbound/message-action-threading.test.ts",
       "src/plugins/contracts/channel-provider-skills.contract.test.ts",
       "src/plugins/contracts/channel-reply-to-mode.contract.test.ts",
-      "src/plugins/contracts/plugin-sdk-runtime-api-guardrails.test.ts",
       "src/secrets/runtime-channel-inactive-variants.test.ts",
       "src/secrets/runtime-discord-surface.test.ts",
       "src/secrets/runtime-matrix-top-level.test.ts",
       "src/secrets/runtime-nextcloud-talk-file-precedence.test.ts",
       "src/secrets/runtime-zalo-token-activity.test.ts",
-      "src/secrets/unsupported-surface-policy.test.ts",
       "src/plugins/contracts/plugin-sdk-index.bundle.test.ts",
       "test/discord-live-policy.integration.test.ts",
       "test/plugins/signal-account-policy.integration.test.ts",
@@ -121,6 +144,23 @@ export const GROUPS = [
       "test/scripts/compiled-tooling.process.test.ts",
     ],
     testCases: [
+      // Runtime-API guardrails pinned to removed QA Lab, Slack, Matrix and Feishu entrypoints.
+      [
+        "src/plugins/contracts/plugin-sdk-runtime-api-guardrails.test.ts",
+        "keeps QA runner registration on narrow plugin facades",
+      ],
+      [
+        "src/plugins/contracts/plugin-sdk-runtime-api-guardrails.test.ts",
+        "keeps Slack's narrow runtime-setter entrypoint pinned to a single export",
+      ],
+      [
+        "src/plugins/contracts/plugin-sdk-runtime-api-guardrails.test.ts",
+        "keeps Matrix's runtime-setter entrypoint limited to registration helpers",
+      ],
+      [
+        "src/plugins/contracts/plugin-sdk-runtime-api-guardrails.test.ts",
+        "keeps Feishu's narrow runtime-setter entrypoint pinned to a single export",
+      ],
       // Build-entry and update-admission fixtures that name removed channel plugins.
       ["test/scripts/bundled-plugin-build-entries.test.ts", "emits %s/%s through its owning build"],
       [
@@ -346,46 +386,6 @@ export const GROUPS = [
         "src/channels/plugins/contracts/plugin-shape.contract.test.ts",
         "%s applies shared sanitizer semantics to outbound text",
       ],
-      [
-        "src/cli/config-cli.integration.test.ts",
-        "redacts SecretRef ids and plugin-only sensitive fields in JSON/text order",
-      ],
-      [
-        "src/cli/config-cli.reference-values.integration.test.ts",
-        "explains rejected settings without saving and accepts their correction",
-      ],
-      [
-        "src/cli/config-cli.roster.integration.test.ts",
-        "preserves ownership intent through $mode preview and write",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "preserves literal exec args from the config builder through provider invocation",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "does not execute an overwritten exec ref during an --allow-exec batch dry-run",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "rejects impossible provider/source refs during real config $name",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "rejects impossible provider/source refs during real config validate",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "strictly validates an existing mismatch when $name is a no-op",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "skips exec provider execution during dry-run by default",
-      ],
-      [
-        "src/cli/config-cli.secrets.integration.test.ts",
-        "validates only the final candidate after a leaf overwrites an exec ref",
-      ],
       ["src/cli/message-secret-scope.test.ts", "prefers explicit channel/account inputs"],
       ["src/cli/message-secret-scope.test.ts", "infers channel from a prefixed target"],
       ["src/cli/message-secret-scope.test.ts", "infers a shared channel from target arrays"],
@@ -492,32 +492,6 @@ export const GROUPS = [
       [
         "src/infra/approval-gateway-resolver.test.ts",
         "sends channel custody to an injected canonical runtime",
-      ],
-      ["src/infra/exec-approval-forwarder.test.ts", "forwards to session target and resolves"],
-      [
-        "src/infra/exec-approval-forwarder.test.ts",
-        "joins started delivery and its queued real resolution while stopping future expiry",
-      ],
-      ["src/infra/exec-approval-forwarder.test.ts", "keeps pending delivery ahead of %s"],
-      [
-        "src/infra/exec-approval-forwarder.test.ts",
-        "does not arm new expiry while an admitted route lookup finishes during stop",
-      ],
-      [
-        "src/infra/exec-approval-forwarder.test.ts",
-        "forwards exec metadata and policy-aware command text for $request",
-      ],
-      [
-        "src/infra/exec-approval-forwarder.test.ts",
-        "applies forwarding configuration and session filters for %j",
-      ],
-      [
-        "src/infra/exec-approval-forwarder.test.ts",
-        "logs per-target error when expiry delivery fails without producing unhandled rejection",
-      ],
-      [
-        "src/infra/exec-approval-forwarder.test.ts",
-        "deletes pending entry before starting expiry delivery",
       ],
       [
         "src/infra/state-migrations.recoverable-legacy-state.test.ts",
@@ -783,14 +757,6 @@ export const GROUPS = [
         "test/scripts/ci-node-test-plan.test.ts",
         "retains the mapped prompt Markdown owner beside documentation",
       ],
-      [
-        "src/infra/update-managed-service-handoff-lifecycle.test.ts",
-        "rechecks revoked chat ownership after validation before stopping the Gateway",
-      ],
-      [
-        "src/infra/update-managed-service-handoff-lifecycle.test-support.ts",
-        "rechecks the %s requester after helper readiness and parent exit",
-      ],
     ],
     testRows: [
       [
@@ -898,10 +864,6 @@ export const GROUPS = [
         "test/scripts/database-worker-registry.test.ts",
         '"src/channels/message-access/discord-native-acp-owner.test.ts",',
       ],
-      [
-        "test/scripts/database-worker-registry.test.ts",
-        '"src/auto-reply/reply/commands-config.owner.test.ts",',
-      ],
     ],
     edits: [
       {
@@ -970,6 +932,149 @@ export const GROUPS = [
         why: "run the synthetic channel fixture under the kept Telegram id",
         apply: (text) => text.replaceAll("slack", "telegram").replaceAll("Slack", "Telegram"),
       })),
+      // Kept-behavior coverage restored on Telegram instead of deleted (DEBLOAT_LOG.md 3.5).
+      {
+        // /config, /mcp and /allowlist owner authority: the synthetic channel only borrowed the
+        // Discord id, and the admin-ingress fixture wrote channels.discord config.
+        file: "src/auto-reply/reply/commands-config.owner.test.ts",
+        why: "run the owner-authority suite on a synthetic Telegram channel",
+        apply: (text) =>
+          text.includes('id: "discord"')
+            ? text
+                .replaceAll("discord", "telegram")
+                .replaceAll("Discord", "Telegram")
+                .replace(
+                  /^( {6}revocation === "grant" \? "identity-grant" : "role",\n)/mu,
+                  '$1      "telegram",\n',
+                )
+                .replace(/\n {2}\}\);\n\}\);\n$/u, '\n  }, "role", "telegram");\n});\n')
+            : text,
+      },
+      {
+        file: "src/channels/message-access/operator-authority.test-support.ts",
+        why: "let the admin-ingress fixture use the kept Telegram channel id",
+        apply: (text) =>
+          text.replace(
+            /"discord" \| "slack"(?! \| "telegram")/gu,
+            '"discord" | "slack" | "telegram"',
+          ),
+      },
+      {
+        file: "src/secrets/unsupported-surface-policy.test.ts",
+        why: "check the core unsupported SecretRef surfaces; the Discord and WhatsApp ones left with their plugins",
+        apply: (text) =>
+          text
+            .replace(/^ {8}"channels\.(?:discord|whatsapp)\.[^"]*",\n/gmu, "")
+            .replace(/^ {6}channels: \{\n {8}discord: \{[\s\S]*?\n {6}\},\n(?= {4}\}\);)/mu, ""),
+      },
+      {
+        file: "src/channels/plugins/contracts/session-binding.registry-backed.contract.test.ts",
+        why: "run the registry-backed session-binding contract for the kept Telegram entry",
+        apply: (text) =>
+          text.replace(
+            "for (const entry of getSessionBindingContractRegistry()) {",
+            'for (const entry of getSessionBindingContractRegistry().filter(({ id }) => id === "telegram")) {',
+          ),
+      },
+      {
+        file: "src/plugins/contracts/plugin-sdk-runtime-api-guardrails.test.ts",
+        why: "keep runtime-API guardrails for the plugins still in the tree",
+        apply: pruneRuntimeApiGuardrails,
+      },
+      {
+        // Exec-approval targets name a plain "slack" channel; it was deliverable only because Slack
+        // was a bundled id. Register it as a synthetic channel instead.
+        file: "src/infra/exec-approval-forwarder.test-support.ts",
+        why: "register the synthetic forwarding target channel the exec-approval suite uses",
+        apply: (text) =>
+          text.includes('pluginId: "slack"')
+            ? text
+            : text.replace(
+                '    pluginId: "discord",\n    plugin: discordApprovalPlugin,\n    source: "test",\n  },\n]);',
+                '    pluginId: "discord",\n    plugin: discordApprovalPlugin,\n    source: "test",\n  },\n  {\n    pluginId: "slack",\n    plugin: createChannelTestPluginBase({ id: "slack" as ChannelPlugin["id"] }),\n    source: "test",\n  },\n]);',
+              ),
+      },
+      {
+        file: "src/cli/config-cli.integration.test-harness.ts",
+        why: "load the kept Telegram plugin's config metadata instead of Discord's",
+        apply: (text) =>
+          text.replace(
+            'pluginIds: ["codex", "discord", "openclaw-mem0"]',
+            'pluginIds: ["codex", "telegram", "openclaw-mem0"]',
+          ),
+      },
+      {
+        file: "src/cli/config-cli.secrets.integration.test.ts",
+        why: "check SecretRef validation against the Telegram bot token",
+        apply: (text) =>
+          text
+            .replace(
+              "        discord: {\n          enabled: false,\n          token: {",
+              "        telegram: {\n          enabled: false,\n          botToken: {",
+            )
+            .replaceAll("channels.discord.token", "channels.telegram.botToken")
+            .replaceAll("channels: { discord: { token:", "channels: { telegram: { botToken:")
+            .replaceAll('"discord/token"', '"telegram/botToken"'),
+      },
+      {
+        file: "src/cli/config-cli.integration.test.ts",
+        why: "check SecretRef redaction against the Telegram bot token",
+        apply: (text) =>
+          text
+            .replace(
+              "            discord: {\n              enabled: false,\n              token: {",
+              "            telegram: {\n              enabled: false,\n              botToken: {",
+            )
+            .replaceAll('"channels.discord.token', '"channels.telegram.botToken'),
+      },
+      {
+        file: "src/cli/config-cli.reference-values.integration.test.ts",
+        why: "explain a rejected setting on Telegram's per-group requireMention",
+        apply: (text) =>
+          text
+            .replaceAll("channels.discord.guilds.", "channels.telegram.groups.")
+            .replaceAll('"discord":{"guilds":', '"telegram":{"groups":')
+            .replaceAll(".channels.discord.guilds[", ".channels.telegram.groups["),
+      },
+      {
+        file: "src/cli/config-cli.roster.integration.test.ts",
+        why: "route the roster ownership fixture through the Telegram channel",
+        apply: (text) =>
+          text
+            .replace(
+              "channels: { discord: { enabled: true,",
+              "channels: { telegram: { enabled: true,",
+            )
+            .replace(
+              'match: { channel: "discord", accountId: "*" }',
+              'match: { channel: "telegram", accountId: "*" }',
+            ),
+      },
+      {
+        file: "src/infra/update-managed-service-handoff-runtime.test-support.ts",
+        why: "make the Telegram requester the configured command owner",
+        apply: (text) =>
+          text
+            .replace('ownerAllowFrom: ["slack:owner"]', 'ownerAllowFrom: ["telegram:owner"]')
+            .replace(
+              "channels: { slack: { enabled: true } }",
+              "channels: { telegram: { enabled: true } }",
+            ),
+      },
+      {
+        file: "src/infra/update-managed-service-handoff-lifecycle.test-support.ts",
+        why: "recheck a Telegram chat requester in the managed-handoff owner tests",
+        apply: (text) => text.replaceAll("slack", "telegram"),
+      },
+      {
+        file: "src/infra/update-managed-service-handoff-lifecycle.test.ts",
+        why: "recheck a Telegram chat requester after validation",
+        apply: (text) =>
+          text.replace(
+            'requester: { channel: "slack", accountId: "primary", senderId: "owner" }',
+            'requester: { channel: "telegram", accountId: "primary", senderId: "owner" }',
+          ),
+      },
       {
         file: "src/plugins/contracts/channel-history-limit.contract.test.ts",
         why: "check historyLimit on the kept synthetic channel; the other listed channels were removed",
@@ -1005,25 +1110,6 @@ export const GROUPS = [
         apply: (text) =>
           text.replace(
             /^[ \t]*"[^"]+": "[^"]*scripts\/(?:qa\/render-maturity-docs|qa-e2e|qa-lab-up|code-mode-model-matrix)\.ts[^"]*",\n/gmu,
-            "",
-          ),
-      },
-      {
-        // Its only table is pruned above; drop the empty registration helper and its call.
-        file: "src/infra/update-managed-service-handoff-lifecycle.test-support.ts",
-        why: "drop the managed-handoff owner test registration once its Slack requester table is pruned",
-        apply: (text) =>
-          text.replace(
-            /^export function registerManagedHandoffOwnerTests\([^]*?\): void \{\n(?: {2}const allowedRequesters = \[[^\]]*\] as const;\n)?\}\n\n?/mu,
-            "",
-          ),
-      },
-      {
-        file: "src/infra/update-managed-service-handoff-lifecycle.test.ts",
-        why: "stop registering the pruned managed-handoff owner tests",
-        apply: (text) =>
-          text.replace(
-            "  registerManagedHandoffOwnerTests(runManagedServiceManagerBoundary, itUnix, expect);\n",
             "",
           ),
       },
@@ -1683,7 +1769,6 @@ export const GROUPS = [
       "src/meeting-bot/browser-plugin.node-host.test.ts",
       "src/meeting-bot/browser-plugin.config-setup.test.ts",
       "src/meeting-bot/session-runtime.test.ts",
-      "src/secrets/runtime.coverage.test.ts",
     ],
     edits: [
       {

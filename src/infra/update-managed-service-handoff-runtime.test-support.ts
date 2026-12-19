@@ -68,8 +68,8 @@ export async function prepareManagedServiceRuntimeFixture(params: {
     await fs.writeFile(
       configPath,
       JSON.stringify({
-        commands: { ownerAllowFrom: ["slack:owner"] },
-        channels: { slack: { enabled: true } },
+        commands: { ownerAllowFrom: ["telegram:owner"] },
+        channels: { telegram: { enabled: true } },
       }),
     );
     await fs.appendFile(
