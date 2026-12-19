@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { DatabaseSync } from "node:sqlite";
 import { normalizeAgentId } from "@openclaw/normalization-core/agent-id";
+import { runOutsideSqliteDatabaseAdmissionExchange } from "../infra/sqlite-database-admission.js";
 import { SQLITE_IDLE_HANDLE_TTL_MS } from "../infra/sqlite-handle-lifecycle.js";
 import { runSqliteReadOperationSync } from "../infra/sqlite-schema-facts.js";
 import {
@@ -129,7 +130,9 @@ export class OpenClawAgentDatabaseReadOnlyScope {
       setTimeout(() => {
         this.idleTimer = undefined;
         try {
-          this.closeIfIdle();
+          // Lean fork: with a one-minute window this timer fires while workers are still alive;
+          // it must not reuse the admission exchange of the task that armed it.
+          runOutsideSqliteDatabaseAdmissionExchange(() => this.closeIfIdle());
         } catch (error) {
           log.warn("Idle agent read-only database cleanup failed", {
             path: this.database?.path,

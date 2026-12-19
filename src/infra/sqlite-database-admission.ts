@@ -732,6 +732,14 @@ export function withSqliteDatabaseAdmissionExchange<T>(
   return state.exchange.run(exchangeOwner, operation);
 }
 
+/**
+ * Run detached maintenance (idle timers) without a worker task's admission exchange. A timer armed
+ * during a task keeps that task's async context, and the exchange refuses use once the task ended.
+ */
+export function runOutsideSqliteDatabaseAdmissionExchange<T>(operation: () => T): T {
+  return state.exchange.exit(operation);
+}
+
 /** Unsupported worker hosts retain native validation instead of waiting for unpublished facts. */
 export function canShareSqliteDatabaseAdmissions(): boolean {
   return threadId === 0 || state.exchange.getStore() !== undefined;
