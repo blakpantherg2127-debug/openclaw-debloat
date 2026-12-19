@@ -12,6 +12,7 @@ import {
   prepareSkillSourcePlan,
   projectSkillSnapshot,
   refreshSkillsDiscovery,
+  SKILLS_PASSIVE_REFRESH_MS,
 } from "./refresh.js";
 
 const temporary = useAutoCleanupTempDirTracker((cleanup) =>
@@ -136,7 +137,7 @@ it("keeps each source environment while refreshing a reused worker's plans and p
   expect(snapshot.prompt).not.toContain(secondHome);
 
   await writeManaged(firstHome, "First namespace updated");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
   expect(
     (await prepareLocalSkillSources(first.input, first.options)).entries.map(
       (entry) => entry.skill.description,
@@ -152,7 +153,7 @@ it("keeps each source environment while refreshing a reused worker's plans and p
 it("keeps watch=false passive state fixed while explicit refresh remains immediate", async () => {
   expect(await descriptions(request(), false)).toEqual([]);
   await write("Explicit only");
-  await vi.advanceTimersByTimeAsync(120_000);
+  await vi.advanceTimersByTimeAsync(2 * SKILLS_PASSIVE_REFRESH_MS);
   expect(await descriptions(request(), false)).toEqual([]);
   await refreshSkillsDiscovery({ workspaceDir: workspace });
   expect(await descriptions(request(), false)).toEqual(["Explicit only"]);
@@ -163,13 +164,13 @@ it("rediscovers replaced workspaces and roots that disappear and return", async 
   expect(await descriptions()).toEqual(["Original"]);
   await fs.rename(workspace, path.join(temporary.make("skills-retired-"), "workspace"));
   await write("Replacement");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
   expect(await descriptions()).toEqual(["Replacement"]);
   await fs.rm(path.join(workspace, "skills"), { recursive: true });
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
   expect(await descriptions()).toEqual([]);
   await write("Recreated");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
   expect(await descriptions()).toEqual(["Recreated"]);
 });
 
@@ -179,7 +180,7 @@ it("refreshes supporting resources without publishing an unchanged catalog", asy
   const version = getSkillsSnapshotVersion(workspace);
   const resources = getSkillsResourceVersion(workspace);
   await fs.writeFile(path.join(workspace, "skills", "guide", "helper.txt"), "changed");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
   await descriptions();
   expect(getSkillsSnapshotVersion(workspace)).toBe(version);
   expect(getSkillsResourceVersion(workspace)).toBeGreaterThan(resources);
@@ -242,6 +243,6 @@ it("discovers new agent-plugin children during the passive worker pass", async (
   expect(await names()).toContain("first");
   await writeSkill({ dir: path.join(skillRoot, "second"), name: "second", description: "Second" });
   expect(await names()).not.toContain("second");
-  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.advanceTimersByTimeAsync(SKILLS_PASSIVE_REFRESH_MS);
   expect(await names()).toContain("second");
 });
