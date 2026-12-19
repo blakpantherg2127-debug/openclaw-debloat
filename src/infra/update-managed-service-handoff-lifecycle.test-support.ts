@@ -324,7 +324,7 @@ void (async () => {
         options?.revokeOwner
           ? `const config = JSON.parse(fs.readFileSync(${JSON.stringify(params.configPath)}, "utf8"));
           config.commands = { ...config.commands, ownerAllowFrom: [] };
-          ${options?.disableChannelOnRevoke ? "config.channels = { ...config.channels, slack: { ...config.channels?.slack, enabled: false } };" : ""}
+          ${options?.disableChannelOnRevoke ? "config.channels = { ...config.channels, telegram: { ...config.channels?.telegram, enabled: false } };" : ""}
           fs.writeFileSync(${JSON.stringify(params.configPath)}, JSON.stringify(config));
           state.ownerRevokedAfterExit = true;`
           : ""
@@ -674,4 +674,60 @@ export function createManagedServiceLaunchdClockPreload(params: {
     "  return child;",
     "};",
   ].join("\n");
+}
+
+export function registerManagedHandoffOwnerTests(
+  runManagedServiceManagerBoundary: (
+    kind: "systemd",
+    options?: ManagedServiceManagerBoundaryOptions,
+  ) => Promise<ManagedServiceManagerBoundaryResult>,
+  itUnix: ReturnType<typeof import("vitest").it.runIf>,
+  expect: typeof import("vitest").expect,
+): void {
+  const allowedRequesters = ["unchanged", "internal", "channel-less"] as const;
+  itUnix.each(["revoked", "revoked with disabled channel", ...allowedRequesters] as const)(
+    "rechecks the %s requester after helper readiness and parent exit",
+    async (owner) => {
+      const revoked = owner === "revoked" || owner === "revoked with disabled channel";
+      const { state, sentinel, log, sensitiveFilesRemoved } =
+        await runManagedServiceManagerBoundary("systemd", {
+          requester: {
+            channel:
+              owner === "internal" ? "webchat" : owner === "channel-less" ? undefined : "telegram",
+            accountId: "primary",
+            senderId: "owner",
+          },
+          revokeOwner: revoked,
+          ...(owner === "revoked with disabled channel" ? { disableChannelOnRevoke: true } : {}),
+          helperExitCode: revoked ? 1 : 0,
+          updaterExitCode: 0,
+          updaterResult: { status: "ok", mode: "npm" },
+        });
+      expect(state).toMatchObject({ parked: true, stopCompleted: true });
+      expect(state.ownerChecked).toBe(revoked || owner === "unchanged" ? true : undefined);
+      if (revoked) {
+        expect(state).toMatchObject({
+          ownerRevokedAfterExit: true,
+          restored: true,
+          healthProbed: true,
+        });
+        expect(sentinel).toMatchObject({
+          payload: {
+            status: "error",
+            stats: {
+              reason: "owner_required",
+              steps: expect.arrayContaining([
+                expect.objectContaining({ name: "service-restore", log: { exitCode: 0 } }),
+              ]),
+            },
+          },
+        });
+        expect(log).toContain("owner_required");
+        expect(log).not.toContain("starting managed update command");
+      } else {
+        expect(log).toContain("starting managed update command");
+      }
+      expect(sensitiveFilesRemoved).toBe(true);
+    },
+  );
 }

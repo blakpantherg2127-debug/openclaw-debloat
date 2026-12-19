@@ -215,6 +215,11 @@ export const defaultRegistry = createTestRegistry([
     plugin: discordApprovalPlugin,
     source: "test",
   },
+  {
+    pluginId: "slack",
+    plugin: createChannelTestPluginBase({ id: "slack" as ChannelPlugin["id"] }),
+    source: "test",
+  },
 ]);
 
 export function getFirstDeliveryText(deliver: ReturnType<typeof vi.fn>): string {

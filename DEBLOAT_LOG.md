@@ -418,3 +418,45 @@ of core files with no test proof possible here in reasonable time.
   coverage lost in 3.2 by switching those tests to Telegram, and dropping the stale test paths in
   `scripts/check-changed.mts` and `scripts/test-projects.test-support.mts`. Optional further
   removals stay as listed in the report.
+
+### 3.5 Kept-behavior coverage restored on Telegram (2026-12-19)
+
+- Setup: Node 24.21.0 (official tarball, SHA-256 checked) in a local tools folder,
+  `pnpm install --frozen-lockfile` (14 s). No build was needed for these tests.
+- Restored through `apply.mjs` edits instead of deletions; each now passes when run alone:
+  - `commands-config.owner` (owner authority for `/config`, `/mcp`, `/allowlist`, 10 cases): the
+    synthetic channel and the admin-ingress fixture use the Telegram id. The fixture's channel
+    union in `operator-authority.test-support.ts` gains `"telegram"`, and the test is registered
+    as a database-worker test again.
+  - Unsupported-surface policy (2 cases): checks the core surfaces; the Discord and WhatsApp
+    patterns left with their plugins.
+  - Registry-backed session-binding contract: runs for the Telegram entry only.
+  - Secrets runtime coverage (`runtime.coverage`, 14 cases): passes unchanged; it was only on the
+    media group's delete list.
+  - Plugin-SDK runtime-API guardrails (3 of 7 cases): a new `pruneRuntimeApiGuardrails` edit drops
+    the rows of removed plugins from both tables. The QA-runner and Slack/Matrix/Feishu setter cases
+    stay pruned because those entrypoints are gone.
+  - Exec-approval forwarder (all 8 pruned cases, 36 of 36 now): the targets use a plain `slack`
+    channel that was deliverable only because Slack was a bundled id. The fixture registry in
+    `exec-approval-forwarder.test-support.ts` now registers it as a synthetic channel.
+  - Config CLI (10 cases: 7 SecretRef cases plus redaction, rejected-setting and roster ownership):
+    the integration harness loads Telegram's config metadata instead of Discord's, and the
+    fixtures use `channels.telegram.botToken`, Telegram `groups.*.requireMention` and a Telegram
+    route.
+  - Managed-update handoff owner rechecks (5 cases): the requester and the configured command owner
+    are Telegram. All 37 `update-managed-service-handoff-*` files pass (588 tests, 9 skipped).
+- Not restored: `test/scripts/prompt-snapshots.test.ts`. Its scenarios are Codex-runtime prompts
+  built around a Discord group, and `pnpm prompt:snapshots:check` already fails on this branch for
+  the same reason. Codex is denied in the lean profile, so the scenarios would need rewriting and
+  their fixtures regenerating for a runtime the fork does not use. The stale references to it in
+  `scripts/check-changed.mts` and `scripts/test-projects.test-support.mts` stay as logged in 3.2;
+  they only run when prompt files change.
+- Script check: the edited `apply.mjs` was run on a fresh worktree of upstream `a959e70b` and
+  compared with a run of the previous script. The difference is exactly the restored files plus
+  their registry entries (`ci-proof-test-inventory`, `database-worker-registry`, two Vitest path
+  lists), and a second run there changes nothing. The branch files were taken from that output.
+- Finding: the committed script does not reproduce this branch byte for byte. On a fresh upstream
+  tree its output differs from the branch in about 35 test, registry and lockfile files (in both
+  directions: some cases and unused helpers the script prunes are still on the branch, and a few
+  the branch dropped the script keeps; the lockfile gains one deprecation note). Re-running the
+  script on the branch itself still changes nothing. Worth reconciling before any upstream sync.

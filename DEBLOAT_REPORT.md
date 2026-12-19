@@ -204,7 +204,9 @@ How the script works:
   rewrites the lean profile.
 - **Cleanup.** In every file a run changes, it drops `describe` blocks left without tests and the
   imports, helpers and bindings oxlint reports unused, then formats the file with oxfmt.
-- **Idempotent.** Re-running it on this branch changes nothing.
+- **Idempotent.** Re-running it on this branch changes nothing. Run on a fresh upstream tree, its
+  output differs from this branch in about 35 test, registry and lockfile files
+  ([DEBLOAT_LOG.md](DEBLOAT_LOG.md) 3.5); reconcile those before relying on it for a sync.
 - **Flags.** `--dry-run` previews; `--only <group>` runs one group.
 
 **When upstream adds a test or registry entry that depends on a removed plugin,** you have two
@@ -236,12 +238,13 @@ upstream fetch.
   - About 150 test files and about 70 test cases that exercised removed plugins were deleted
     during the removal groups. The full-suite run removed another 88 files, 266 cases and 86 table
     rows. All are listed per group in the script.
-  - Some of the full-suite removals covered kept behavior through a removed plugin's fixture:
-    command owner authority for `/config`, `/mcp` and `/allowlist`, the registry-backed
-    session-binding contract, secrets runtime target coverage, the unsupported-surface policy,
-    plugin-SDK runtime-API guardrails, prompt snapshots, 8 exec-approval forwarder cases and 7
-    config-CLI SecretRef cases. Rewriting those around Telegram would restore them; see
-    [DEBLOAT_LOG.md](DEBLOAT_LOG.md) 3.2.
+  - Some of the full-suite removals covered kept behavior through a removed plugin's fixture. Most
+    are now restored on Telegram fixtures through the script ([DEBLOAT_LOG.md](DEBLOAT_LOG.md)
+    3.5): command owner authority for `/config`, `/mcp` and `/allowlist`, the registry-backed
+    session-binding contract, secrets runtime target coverage, the unsupported-surface policy, the
+    runtime-API guardrails for kept plugins, all 8 exec-approval forwarder cases, 10 config-CLI
+    cases and 5 managed-update owner cases. Still missing: the Codex-runtime prompt snapshots
+    (their tooling needs Discord) and 4 runtime-API guardrail cases for removed entrypoints.
   - QA Lab's end-to-end suites went with it, including its tests for exec approvals, sandboxed
     exec, sandbox workspace isolation and gateway authorization. Those features are kept, and
     their unit tests remain.
