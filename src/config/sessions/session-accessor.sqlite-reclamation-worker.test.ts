@@ -193,7 +193,7 @@ test.each(["root"] as const)(
   },
 );
 
-test("binds first shared-state creation without host SQL and reuses reclamation until thirty idle minutes", async () => {
+test("binds first shared-state creation without host SQL and reuses reclamation until the idle handle window expires", async () => {
   await withOpenClawTestState({ scenario: "minimal" }, async (state) => {
     const options = { agentId: "main", env: state.env };
     const databaseOptions = {
@@ -252,7 +252,8 @@ test("binds first shared-state creation without host SQL and reuses reclamation 
       const firstThread = await reclaim(0);
       expect(sharedAdmission.identity.key).toMatch(/^file:/);
       sharedAdmission.assertCurrent();
-      await vi.advanceTimersByTimeAsync(61_000);
+      // A gap inside the idle handle window keeps the same reclamation worker.
+      await vi.advanceTimersByTimeAsync(SQLITE_IDLE_HANDLE_TTL_MS / 2);
       expect(await reclaim(1)).toBe(firstThread);
       await vi.advanceTimersByTimeAsync(SQLITE_IDLE_HANDLE_TTL_MS - 1);
       expect(await reclaim(2)).toBe(firstThread);
